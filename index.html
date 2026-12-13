@@ -850,6 +850,7 @@
             //   overlay:  { className, fontPx, lineHeight, label }
             //             fontPx => text overlay; ctx gets cw/cols/rows
             //   fps:      cap for frame(); omit for every animation frame
+            //             (read every frame, so it can be a getter)
             //   reducedMotion: "static" => draw one frame, no loop
             //   start(ctx, ...args)   build state, attach pointer handlers
             //   frame(ctx, t, dt)     t = seconds since start, dt = seconds since last frame
@@ -984,11 +985,16 @@
             // inside iframes (e.g. VS Code Live Preview), which once produced a
             // negative elapsed time and crashed the aurora palette.
             function runModeLoop(ctx) {
-                const frameMs = ctx.def.fps ? 1000 / ctx.def.fps : 0;
                 let last = performance.now();
                 function tick() {
                     if (activeMode !== ctx) return;
                     const now = performance.now();
+                    // Read each tick: a mode can change its cap as it goes
+                    // (the cabin runs uncapped only while the camera moves).
+                    // A few ms of slack keeps e.g. 30 fps on a 60 Hz screen
+                    // from slipping to 20 when a frame lands a hair early.
+                    const fps = ctx.def.fps;
+                    const frameMs = fps ? 1000 / fps - 4 : 0;
                     if (now - last >= frameMs) {
                         // Clamp dt so a long stall (e.g. a background tab, where
                         // browsers pause rAF) doesn't teleport anything.

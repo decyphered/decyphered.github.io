@@ -258,7 +258,11 @@
     // --- Anchorage clock ------------------------------------------------
 
     let clockFormat = null, labelFormat = null;
+    // Asked every frame, but nothing it returns changes inside a second.
+    let clockCache = null, clockCacheSec = -1;
     function anchorageNow() {
+        const sec = Math.floor(Date.now() / 1000);
+        if (sec === clockCacheSec) return clockCache;
         clockFormat ||= new Intl.DateTimeFormat("en-US", {
             timeZone: TZ, month: "numeric", hour: "numeric", minute: "numeric", second: "numeric", hourCycle: "h23",
         });
@@ -267,13 +271,14 @@
         const parts = {};
         for (const p of clockFormat.formatToParts(now)) parts[p.type] = Number(p.value);
         const label = labelFormat.format(now).toLowerCase();
-        return {
+        clockCacheSec = sec;
+        return (clockCache = {
             month: parts.month - 1,
             hour: parts.hour + parts.minute / 60,
             minute: parts.minute + parts.second / 60,
             second: parts.second,
             label,
-        };
+        });
     }
 
     function skyPhase({ month, hour }) {
@@ -1393,10 +1398,22 @@
         // middle) and burning out toward its tip. yb counts up from the
         // bottom, and the texture is sampled at (yb - t * speed) so it
         // scrolls upward.
+        //
+        // The pixels go into an ImageData and land in one putImageData:
+        // the glass is opaque edge to edge, and setting fillStyle for each
+        // of its several hundred pixels every frame was the costliest part
+        // of the room.
         const bed = Math.max(4, Math.round(f.h * 0.18));
         const room = f.h - bed;
-        g.fillStyle = "#1a0a05";
-        g.fillRect(f.x, f.y, f.w, f.h);
+        if (!s.fireImg || s.fireImg.width !== f.w || s.fireImg.height !== f.h) s.fireImg = g.createImageData(f.w, f.h);
+        const d = s.fireImg.data;
+        const back = FIRE_RGB["#1a0a05"];
+        for (let i = 0; i < d.length; i += 4) {
+            d[i] = back[0];
+            d[i + 1] = back[1];
+            d[i + 2] = back[2];
+            d[i + 3] = 255;
+        }
         for (let x = 0; x < f.w; x++) {
             const u = (x + 0.5) / f.w;
             const middle = 1 - Math.abs(u - 0.5) * 1.6;
@@ -1424,10 +1441,21 @@
                     else if (heat > 0.28) c = "#e0581c";
                     else if (heat > 0.14) c = "#7a2410";
                 }
-                if (c) px(g, f.x + x, y, c);
+                if (c) {
+                    const v = FIRE_RGB[c];
+                    const i = ((y - f.y) * f.w + x) * 4;
+                    d[i] = v[0];
+                    d[i + 1] = v[1];
+                    d[i + 2] = v[2];
+                }
             }
         }
+        g.putImageData(s.fireImg, f.x, f.y);
     }
+    const FIRE_RGB = Object.fromEntries(
+        ["#1a0a05", "#ff8a30", "#8a3412", "#3a1a0c", "#ffc060", "#e0601e", "#9a3010",
+            "#fff3c4", "#ffd166", "#ff9a32", "#e0581c", "#7a2410"].map((h) => [h, rgb(h)]),
+    );
 
     // Snow falling past the window in winter, at three depths: nearer flakes
     // are bigger, brighter, faster and sway more. Each flake gets a new
@@ -1439,6 +1467,7 @@
         const ph = PHASES[s.phase];
         const color = mix(rgb(ph.snow), [255, 255, 255], 0.3);
         const w = WIN.x1 - WIN.x0, h = WIN.y1 - WIN.y0;
+        const styles = [0.4, 0.65, 0.95].map((a) => css(color, a));
         for (let i = 0; i < FLAKES; i++) {
             const depth = i % 3; // 0 far .. 2 near
             const fall = hash(i, 1, 60) * h + t * [4, 7, 11][depth];
@@ -1446,7 +1475,7 @@
             const y = Math.floor(WIN.y0 + fall - lap * h);
             const drift = Math.sin(t * (0.5 + hash(i, 3, 60) * 0.7) + i) * (0.8 + depth) + t * 0.8;
             const x = Math.floor(WIN.x0 + frac((hash(i, lap, 61) * w + drift) / w) * w);
-            g.fillStyle = css(color, [0.4, 0.65, 0.95][depth]);
+            g.fillStyle = styles[depth];
             const size = depth === 2 ? 2 : 1;
             for (let dy = 0; dy < size; dy++)
                 for (let dx = 0; dx < size; dx++)
@@ -1454,14 +1483,36 @@
         }
     }
 
+    // A soft round glow of `color` at full strength, faded out by radius r,
+    // painted once and stamped each frame with globalAlpha (the same
+    // result as a gradient from alpha `a` to 0, without rebuilding one).
+    // The sprite carries the center's fraction of a pixel, so it lands on
+    // whole pixels and isn't resampled.
+    const glowSprites = new Map();
     function glow(g, x, y, r, color, a) {
         if (a <= 0) return;
-        const gr = g.createRadialGradient(x, y, 0, x, y, r);
-        gr.addColorStop(0, css(color, a));
-        gr.addColorStop(1, css(color, 0));
-        g.fillStyle = gr;
-        g.fillRect(x - r, y - r, r * 2, r * 2);
+        const ix = Math.floor(x - r), iy = Math.floor(y - r);
+        const fx = x - r - ix, fy = y - r - iy;
+        const key = `${color}|${r}|${fx}|${fy}`;
+        let c = glowSprites.get(key);
+        if (!c) {
+            const size = Math.ceil(r * 2) + 1;
+            c = makeCanvas(size, size);
+            const sg = c.getContext("2d");
+            const cx = r + fx, cy = r + fy;
+            const gr = sg.createRadialGradient(cx, cy, 0, cx, cy, r);
+            gr.addColorStop(0, css(color, 1));
+            gr.addColorStop(1, css(color, 0));
+            sg.fillStyle = gr;
+            sg.fillRect(fx, fy, r * 2, r * 2);
+            glowSprites.set(key, c);
+        }
+        g.globalAlpha = Math.min(1, a);
+        g.drawImage(c, ix, iy);
+        g.globalAlpha = 1;
     }
+
+    let shaftGradient = null;
 
     function drawGlows(g, t) {
         const ph = PHASES[s.phase];
@@ -1486,10 +1537,12 @@
             const near = (xb) => [VP.x + (xb - VP.x) / PATCH.z0, VP.y + FLOOR_DY / PATCH.z0];
             const [cx, cy] = near(PATCH.x1);
             const [dx, dy] = near(PATCH.x0);
-            const gr = g.createLinearGradient(0, WIN.y0, 0, cy);
-            gr.addColorStop(0, "rgba(255,244,220,0.1)");
-            gr.addColorStop(1, "rgba(255,244,220,0.0)");
-            g.fillStyle = gr;
+            if (!shaftGradient) {
+                shaftGradient = g.createLinearGradient(0, WIN.y0, 0, cy);
+                shaftGradient.addColorStop(0, "rgba(255,244,220,0.1)");
+                shaftGradient.addColorStop(1, "rgba(255,244,220,0.0)");
+            }
+            g.fillStyle = shaftGradient;
             g.beginPath();
             g.moveTo(ax, ay);
             g.lineTo(bx, by);
@@ -1707,19 +1760,26 @@
     function blit(cam, roomAlpha) {
         const g = s.screen;
         const dpr = s.dpr;
-        g.setTransform(1, 0, 0, 1, 0, 0);
-        g.fillStyle = "#000";
-        g.fillRect(0, 0, s.canvas.width, s.canvas.height);
-        if (roomAlpha <= 0) return;
-        g.globalAlpha = roomAlpha;
-        g.imageSmoothingEnabled = false;
-        g.setTransform(dpr, 0, 0, dpr, 0, 0);
         const ox = cam.m.x - MONC.x * cam.z;
         const oy = cam.m.y - MONC.y * cam.z;
         // only the part of the room on screen, whole pixels
         const vw = vpW(), vh = vpH();
         const sx0 = clamp(Math.floor(-ox / cam.z), 0, W), sy0 = clamp(Math.floor(-oy / cam.z), 0, H);
         const sx1 = clamp(Math.ceil((vw - ox) / cam.z), 0, W), sy1 = clamp(Math.ceil((vh - oy) / cam.z), 0, H);
+        // Clear to black only when some of it will show: around the room's
+        // edges, or through it while it fades.
+        const covers = roomAlpha >= 1 &&
+            ox + sx0 * cam.z <= 0 && oy + sy0 * cam.z <= 0 &&
+            ox + sx1 * cam.z >= vw && oy + sy1 * cam.z >= vh;
+        g.setTransform(1, 0, 0, 1, 0, 0);
+        if (!covers) {
+            g.fillStyle = "#000";
+            g.fillRect(0, 0, s.canvas.width, s.canvas.height);
+        }
+        if (roomAlpha <= 0) return;
+        g.globalAlpha = roomAlpha;
+        g.imageSmoothingEnabled = false;
+        g.setTransform(dpr, 0, 0, dpr, 0, 0);
         if (sx1 > sx0 && sy1 > sy0)
             g.drawImage(s.fb, sx0, sy0, sx1 - sx0, sy1 - sy0, ox + sx0 * cam.z, oy + sy0 * cam.z, (sx1 - sx0) * cam.z, (sy1 - sy0) * cam.z);
 
@@ -2010,16 +2070,23 @@
         let crackleWait = 0;
         let lastSecond = -1;
         let t = 0;
+        let paramWait = 0;
 
         return {
             update(dt) {
                 if (!s) return;
                 t += dt;
                 const at = now();
-                const gust = 0.5 + 0.5 * Math.sin(t * 0.13) * Math.sin(t * 0.071 + 1);
-                wind.gain.setTargetAtTime((s.winter ? 0.05 : 0.025) * (0.3 + gust), at, 0.5);
-                roar.gain.setTargetAtTime(s.stoveLit ? 0.08 : 0, at, 0.5);
-                whine.gain.setTargetAtTime(s.stage === "room" ? 0.003 : 0.006, at, 0.3);
+                // The beds drift over seconds; steering them ten times a
+                // second is plenty (and keeps the param timelines short).
+                paramWait -= dt;
+                if (paramWait <= 0) {
+                    paramWait = 0.1;
+                    const gust = 0.5 + 0.5 * Math.sin(t * 0.13) * Math.sin(t * 0.071 + 1);
+                    wind.gain.setTargetAtTime((s.winter ? 0.05 : 0.025) * (0.3 + gust), at, 0.5);
+                    roar.gain.setTargetAtTime(s.stoveLit ? 0.08 : 0, at, 0.5);
+                    whine.gain.setTargetAtTime(s.stage === "room" ? 0.003 : 0.006, at, 0.3);
+                }
                 if (s.stoveLit) {
                     crackleWait -= dt;
                     if (crackleWait <= 0) {
@@ -2102,8 +2169,11 @@
         document.head.appendChild(style);
     }
 
+    // One canvas pixel per CSS pixel: a room pixel is several screen pixels
+    // wide at any camera, so a full-resolution backing store would only
+    // multiply the fill work (4x on a 2x display); `pixelated` scales it up.
     function sizeCanvas() {
-        s.dpr = Math.min(window.devicePixelRatio || 1, 2);
+        s.dpr = 1;
         s.canvas.width = Math.round(vpW() * s.dpr);
         s.canvas.height = Math.round(vpH() * s.dpr);
     }
@@ -2165,6 +2235,13 @@
     modes.cabin = {
         path: "cabin",
         overlay: { className: "", label: "A log cabin. The terminal sits on a desk." },
+
+        // Uncapped while the camera walks (so standing up and sitting down
+        // stay smooth on fast screens); once you're standing in the room
+        // nothing moves faster than the fire, so 30 fps is plenty.
+        get fps() {
+            return s && s.stage === "room" ? 30 : 0;
+        },
 
         get exitMessage() {
             const when = lastLogout
