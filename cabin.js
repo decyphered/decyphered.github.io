@@ -1654,8 +1654,11 @@
     // fills the terminal's box" to "the whole room fills the window".
 
     // The overlay's size: the fixed, full-window box the canvas fills.
-    const vpW = () => s.overlay.clientWidth || window.innerWidth;
-    const vpH = () => s.overlay.clientHeight || window.innerHeight;
+    // Measured in sizeCanvas (at the start and on resize) and kept: reading
+    // clientWidth each frame made the browser flush style and layout every
+    // frame (the terminal's transform had just changed).
+    const vpW = () => s.vw;
+    const vpH = () => s.vh;
 
     function view() {
         const vw = vpW(), vh = vpH();
@@ -2174,6 +2177,8 @@
     // multiply the fill work (4x on a 2x display); `pixelated` scales it up.
     function sizeCanvas() {
         s.dpr = 1;
+        s.vw = s.overlay.clientWidth || window.innerWidth;
+        s.vh = s.overlay.clientHeight || window.innerHeight;
         s.canvas.width = Math.round(vpW() * s.dpr);
         s.canvas.height = Math.round(vpH() * s.dpr);
     }
@@ -2418,10 +2423,13 @@
                         if (h) s.focus = null;
                     }
                 }
-                s.overlay.style.cursor = s.hover ? "pointer" : "";
+                // only on a change: a style write each frame is a DOM
+                // mutation each frame (DevTools' inspector re-renders it)
+                const cursor = s.hover ? "pointer" : "";
+                if (s.overlay.style.cursor !== cursor) s.overlay.style.cursor = cursor;
             }
 
-            s.canvas.style.opacity = "1";
+            if (s.canvas.style.opacity !== "1") s.canvas.style.opacity = "1";
             blit(s.cam, roomAlpha);
             if (s.audio) s.audio.update(dt);
             renderStatus();
