@@ -111,7 +111,7 @@
 
     const LAMP = { x: 294, y: 132, r: 125, c: [1.0, 0.72, 0.42] };
     const CRT = { x: MONC.x, y: MONC.y + 6, r: 52, c: [0.3, 1.0, 0.55] };
-    const STOVE = { x: 426, y: 200, r: 100, c: [1.0, 0.48, 0.2] };
+    const STOVE = { x: 404, y: 190, r: 90, c: [1.0, 0.48, 0.2] }; // the firebox, in the back-right corner
     const WINLIGHT = { x: 340, y: 100, r: 175 };
     // a hurricane lantern hanging by the door, lit after dark
     const LANTERN = { x: 68, y: 104, r: 80, c: [1.0, 0.68, 0.38] };
@@ -344,8 +344,24 @@
         return c;
     }
 
+    // The stone heat shield behind the stove, wrapped around the back-right
+    // corner: courses SHIELD_TOP down to the floor, `u` counting stones
+    // along the wall. Both walls share yb, so the courses meet at the corner.
+    const SHIELD_TOP = 130; // below the window sill and the curtain's hem
+    const SHIELD_X = 358; // where it starts on the back wall
+    const SHIELD_Z = 0.78; // where it ends on the right wall, toward you
+    function stone(u, yb) {
+        const row = Math.floor((yb - SHIELD_TOP) / 7);
+        const fv = (yb - SHIELD_TOP) / 7 - row;
+        const col = u + (row & 1) * 0.5;
+        const fc = frac(col);
+        if (fv < 0.16 || fc < 0.09) return [70, 64, 58];
+        const t = 0.78 + 0.34 * hash(Math.floor(col), row, 5);
+        return mul([132, 120, 106], t * 0.76 * (0.9 + 0.1 * fv));
+    }
+
     function wallPixel(cx, cy) {
-        let c = logs(cx, cy, 1);
+        let c = cx >= SHIELD_X && cy > SHIELD_TOP ? stone((WALL.r - cx) / 11, cy) : logs(cx, cy, 1);
         // contact shadow along the floor and ceiling, and in the corners
         c = mul(c, 1 - 0.32 * smoothstep(WALL.b - 12, WALL.b, cy) - 0.25 * smoothstep(WALL.t + 6, WALL.t, cy));
         const edge = Math.min(cx - WALL.l, WALL.r - cx);
@@ -384,17 +400,9 @@
         return logs(z * 320, yb, 0.8);
     }
 
-    // Right wall: logs, and a stone heat shield behind the stove.
+    // Right wall: logs, and the heat shield's run back into the corner.
     function rightWall(z, yb) {
-        if (z > 0.7 && z < 0.86 && yb > 96) {
-            const row = Math.floor((yb - 96) / 7);
-            const fv = (yb - 96) / 7 - row;
-            const col = z * 70 + (row & 1) * 0.5;
-            const fc = frac(col);
-            if (fv < 0.16 || fc < 0.09) return [70, 64, 58];
-            const t = 0.78 + 0.34 * hash(Math.floor(col), row, 5);
-            return mul([132, 120, 106], t * 0.76 * (0.9 + 0.1 * fv));
-        }
+        if (z > SHIELD_Z && yb > SHIELD_TOP) return stone((1 - z) * 70, yb);
         return logs(z * 320, yb, 0.74);
     }
 
@@ -404,9 +412,9 @@
         const z = 1 / sc;
         const pxPerZ = 1 / (sc * sc * FLOOR_DY); // depth covered by one screen row
         let c;
-        // stone hearth under the stove
-        if (xb > 352 && xb < 402 && z > 0.69 && z < 0.85) {
-            const tx = (xb - 352) / 12.5, tz = (z - 0.69) / 0.04;
+        // stone hearth under the stove, back into the corner
+        if (xb > 348 && z > 0.78) {
+            const tx = (WALL.r - xb) / 12.5, tz = (1 - z) / 0.04;
             const seam = frac(tx) < 0.08 * sc || frac(tz) < pxPerZ / 0.04 * 1.2;
             c = seam ? [58, 54, 50] : mul([112, 104, 96], 0.85 + 0.25 * hash(Math.floor(tx), Math.floor(tz), 6));
         } else {
@@ -432,8 +440,8 @@
         let sh = 1;
         sh -= 0.45 * smoothstep(0.82, 0.86, z) * smoothstep(164, 172, xb) * smoothstep(318, 310, xb); // desk
         sh -= 0.4 * smoothstep(0.92, 0.95, z) * smoothstep(86, 92, xb) * smoothstep(150, 144, xb); // shelf
-        sh -= 0.45 * smoothstep(0.72, 0.74, z) * smoothstep(0.83, 0.81, z) * smoothstep(358, 364, xb) * smoothstep(396, 390, xb); // stove
-        sh -= 0.4 * smoothstep(0.74, 0.76, z) * smoothstep(0.83, 0.81, z) * smoothstep(322, 328, xb) * smoothstep(352, 346, xb); // firewood
+        sh -= 0.45 * smoothstep(0.81, 0.83, z) * smoothstep(358, 364, xb) * smoothstep(396, 390, xb); // stove
+        sh -= 0.4 * smoothstep(0.88, 0.9, z) * smoothstep(322, 328, xb) * smoothstep(362, 356, xb); // firewood
         const cdx = (xb - 226) / 26, cdz = ((z - 0.69) * 288) / 16;
         sh -= 0.4 * smoothstep(1, 0.4, cdx * cdx + cdz * cdz); // chair
         sh -= 0.25 * smoothstep(0.97, 1, z); // along the wall
@@ -852,7 +860,8 @@
         rect(g, 300, 128, 1, 6, "#c89a40"); // pull chain
     }
 
-    // A pile of firewood beside the stove (far enough left that the stove's
+    // A pile of firewood stacked against the back wall under the window,
+    // just left of the stove in the corner (far enough left that the stove's
     // side doesn't cover it): rows of 4, 3, 2 and 1 on the floor, each log
     // resting in the gap between two below it, sizes and places a little
     // off. Some are birch (white bark), some split pieces with a flat face.
@@ -863,9 +872,9 @@
     // left logs cover the ones behind them the way you'd see a pile from
     // above and to its left; then the cut ends go on top.
     function paintFirewood(g) {
-        const FRONT = 1.32, BACK = 1.24;
+        const FRONT = 1.12, BACK = 1.04;
         const R = 4.3; // a typical log's radius on the front plane, px
-        const [left] = P(321, 0, FRONT);
+        const [left] = P(326, 0, FRONT);
         const [, floor] = P(0, WALL.b, FRONT);
         const logs = [];
         [4, 3, 2, 1].forEach((count, row) => {
@@ -931,13 +940,16 @@
 
     function paintStove(g) {
         // stovepipe up to the ceiling, then the body on legs, a kettle on top
-        const pipe = box(g, { x0: 373, x1: 380, y0: -40, y1: 140, s0: 1.28, s1: 1.3 }, { front: "#2e2b29", side: "#22201e" });
+        // It stands in the back-right corner, a hand's width off both walls
+        // (the stone shield behind it; see stone()).
+        const S0 = 1.06, S1 = 1.2; // back and front of the body
+        const pipe = box(g, { x0: 373, x1: 380, y0: -40, y1: 140, s0: 1.12, s1: 1.14 }, { front: "#2e2b29", side: "#22201e" });
         rect(g, pipe.x, pipe.y, 2, pipe.h, "#3e3a37");
         rect(g, pipe.x - 1, 96, pipe.w + 2, 2, "#3e3a37"); // damper collar
         rect(g, pipe.x + pipe.w, 97, 2, 1, "#5a5450");
-        for (const x0 of [363, 388]) box(g, { x0, x1: x0 + 3, y0: 186, y1: WALL.b, s0: 1.33, s1: 1.36 }, { front: "#1e1c1a", side: "#161412" });
-        box(g, { x0: 363, x1: 366, y0: 186, y1: WALL.b, s0: 1.22, s1: 1.25 }, { front: "#161412" });
-        const f = box(g, { x0: 362, x1: 392, y0: 140, y1: 186, s0: 1.22, s1: 1.36 }, { top: "#4a4642", side: "#262321", front: "#2e2b29" });
+        for (const x0 of [363, 388]) box(g, { x0, x1: x0 + 3, y0: 186, y1: WALL.b, s0: S1 - 0.03, s1: S1 }, { front: "#1e1c1a", side: "#161412" });
+        box(g, { x0: 363, x1: 366, y0: 186, y1: WALL.b, s0: S0, s1: S0 + 0.03 }, { front: "#161412" });
+        const f = box(g, { x0: 362, x1: 392, y0: 140, y1: 186, s0: S0, s1: S1 }, { top: "#4a4642", side: "#262321", front: "#2e2b29" });
         rect(g, f.x, f.y, f.w, 1, "#5a5450");
         rect(g, f.x, f.y + f.h - 2, f.w, 2, "#3a3633");
         // firebox door with its glass (the fire is drawn each frame)
@@ -948,7 +960,7 @@
         s.fireGlass = { x: d.x + 1, y: d.y + 1, w: d.w - 2, h: d.h - 2 };
         rect(g, f.x + 4, f.y + 4, f.w - 8, 3, "#3a3633"); // ash lip
         // enamel kettle
-        const [kx, ky] = P(368, 140, 1.3);
+        const [kx, ky] = P(368, 140, (S0 + S1) / 2 + 0.02);
         rect(g, kx, ky - 7, 12, 7, "#3a5a8a");
         rect(g, kx + 1, ky - 8, 10, 1, "#3a5a8a");
         rect(g, kx + 1, ky - 7, 10, 1, "#5a7aaa");
@@ -1217,10 +1229,10 @@
         draw(SPOT.clock, paintClock);
         draw(SPOT.window, paintWindow);
         draw(SPOT.shelf, paintShelf);
+        draw(0, paintFirewood); // against the back wall, behind the desk's legs
         draw(0, paintDesk);
         draw(SPOT.terminal, paintMonitor);
         draw(0, paintDeskThings);
-        draw(0, paintFirewood);
         draw(SPOT.stove, paintStove);
         s.bulbs = s.bulbs.filter((b) => b.x >= 0 && b.x < W && b.y >= 0 && b.y < H && !front[b.y * W + b.x]);
         colorBulbs();
@@ -1993,7 +2005,7 @@
         }
         bed(brown, "lowpass", 170, 0.7, 0.32); // room tone
         const wind = bed(white, "bandpass", 420, 0.6, 0, 0.35);
-        const roar = bed(brown, "lowpass", 420, 0.8, 0, 0.6);
+        const roar = bed(brown, "lowpass", 420, 0.8, 0, 0.55);
         // CRT: the flyback whine, and mains hum
         const tone = (freq, gain, type = "sine") => {
             const o = ac.createOscillator();
@@ -2094,7 +2106,7 @@
                     crackleWait -= dt;
                     if (crackleWait <= 0) {
                         crackleWait = rand(0.08, 0.6);
-                        burst({ type: "highpass", freq: rand(1800, 4500), dur: rand(0.01, 0.04), gain: rand(0.03, 0.12), pan: 0.65 });
+                        burst({ type: "highpass", freq: rand(1800, 4500), dur: rand(0.01, 0.04), gain: rand(0.03, 0.12), pan: 0.55 });
                     }
                 }
                 const sec = new Date().getSeconds();
@@ -2123,7 +2135,7 @@
                     burst({ type: "lowpass", freq: 500, dur: 0.12, gain: 0.3, at });
                     burst({ freq: 1600, q: 3, dur: 0.05, gain: 0.08, at: at + 0.01 }); // the latch
                 } else if (name === "stove" && s.stoveLit) {
-                    burst({ type: "highpass", freq: 3000, dur: 0.03, gain: 0.12, at, pan: 0.65 });
+                    burst({ type: "highpass", freq: 3000, dur: 0.03, gain: 0.12, at, pan: 0.55 });
                 }
             },
             setVolume(v) {
