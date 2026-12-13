@@ -6,6 +6,14 @@
         <!-- PNG alternative (modern browsers) -->
         <link rel="icon" type="image/png" href="/android-chrome-512x512.png" />
         <meta charset="utf-8" />
+        <!-- GitHub Pages can't send headers, so the policy rides in a meta
+             tag. Only this site, GoatCounter, and the two weather / aurora
+             APIs biglake reads may be loaded or contacted. Adding a new
+             outside script, image or API? It goes in this list too. -->
+        <meta
+            http-equiv="Content-Security-Policy"
+            content="default-src 'self'; script-src 'self' 'unsafe-inline' https://gc.zgo.at; style-src 'self' 'unsafe-inline'; img-src 'self' https://decyphered.goatcounter.com; connect-src 'self' https://api.open-meteo.com https://services.swpc.noaa.gov https://decyphered.goatcounter.com; object-src 'none'; base-uri 'none'; form-action 'none'; upgrade-insecure-requests"
+        />
         <meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content" />
         <title>decyphered | local AI, open tools, Anchorage</title>
         <meta
@@ -25,8 +33,12 @@
             content="https://decyphered.tech/android-chrome-512x512.png"
         />
         <meta name="twitter:card" content="summary" />
+        <!-- Pinned to a version with its hash, so a changed or compromised
+             file on gc.zgo.at won't run here. -->
         <script data-goatcounter="https://decyphered.goatcounter.com/count"
-                async src="//gc.zgo.at/count.js"></script>
+                async src="https://gc.zgo.at/count.v5.js"
+                integrity="sha384-atnOLvQb9t+jTSipvd75X2yginT4PjVbqDdlJAmxMm+wYElFmeR6EmLP5bYeoRVQ"
+                crossorigin="anonymous"></script>
         <style>
             :root {
                 color-scheme: dark;
